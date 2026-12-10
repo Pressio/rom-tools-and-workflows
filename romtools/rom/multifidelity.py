@@ -244,6 +244,51 @@ class AutoregressiveGPQoiModel:
             raise ValueError("fidelity index out of range")
         return int(index)
 
+    def _prediction_points(self, parameters):
+        x = np.asarray(parameters, dtype=float)
+        if x.ndim == 1:
+            x = x[None, :]
+        if x.ndim != 2 or x.shape[1] != self._xs[0].shape[1]:
+            raise ValueError("prediction parameter dimension mismatch")
+        if not np.all(np.isfinite(x)):
+            raise ValueError("prediction parameters must be finite")
+        return self._scale(x)
+
+    def _cross_training(self, x, level):
+        return np.hstack([
+            self._cov(x, level, xx, l) for l, xx in enumerate(self._xs)
+        ])
+
+    def posterior_covariance(self, parameters_a, parameters_b,
+                             fidelity_a=-1, fidelity_b=-1):
+        """Latent posterior cross-covariance, shape (len(a), len(b)).
+
+        Uses the fitted joint Cholesky factor, with no hyperparameter refit.
+        Observation noise is not included in the returned covariance.
+        """
+        a = self._resolve_fidelity(fidelity_a)
+        b = self._resolve_fidelity(fidelity_b)
+        x = self._prediction_points(parameters_a)
+        z = self._prediction_points(parameters_b)
+        ka = self._cross_training(x, a)
+        kb = self._cross_training(z, b)
+        return self._cov(x, a, z, b) - ka @ cho_solve(self._chol, kb.T)
+
+    def observation_noise_variance(self, fidelity=-1):
+        """Variance of independent observation noise, excluding jitter."""
+        return float(self._noise[self._resolve_fidelity(fidelity)])
+
+    def posterior_variance(self, parameters, fidelity=-1):
+        """Latent marginal variances without forming a test-test matrix."""
+        level = self._resolve_fidelity(fidelity)
+        x = self._prediction_points(parameters)
+        k_star = self._cross_training(x, level)
+        prior = sum(w**2 * self._kernels[k].signal_variance
+                    for k, w in enumerate(self._weights(level)))
+        variance = prior - np.sum(
+            k_star * cho_solve(self._chol, k_star.T).T, axis=1)
+        return np.maximum(variance, 0.0)
+
     def predict(self, parameters, fidelity: int = -1, return_std: bool = False):
         """Predict latent QoI mean and optionally posterior standard deviation."""
         level = self._resolve_fidelity(fidelity)
@@ -261,8 +306,9 @@ class AutoregressiveGPQoiModel:
         mean = k_star @ self._alpha
         if not return_std:
             return mean
-        variance = np.diag(self._cov(x, level, x, level)).copy()
-        variance -= np.sum(k_star * cho_solve(self._chol, k_star.T).T, axis=1)
+        prior = sum(w**2 * self._kernels[k].signal_variance
+                    for k, w in enumerate(self._weights(level)))
+        variance = prior - np.sum(k_star * cho_solve(self._chol, k_star.T).T, axis=1)
         return mean, np.sqrt(np.maximum(variance, 0.0))
 
     def _parameter_row(self, parameter_sample) -> np.ndarray:
