@@ -25,8 +25,8 @@
   </noscript>
   
   <!-- Loaded before other Sphinx assets -->
-  <link href="../../../_static/styles/theme.css?digest=75c7c72ae941e8b558d8" rel="stylesheet" />
-<link href="../../../_static/styles/pydata-sphinx-theme.css?digest=75c7c72ae941e8b558d8" rel="stylesheet" />
+  <link href="../../../_static/styles/theme.css?digest=635c5482e65e7b04ff08" rel="stylesheet" />
+<link href="../../../_static/styles/pydata-sphinx-theme.css?digest=635c5482e65e7b04ff08" rel="stylesheet" />
 
     <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=8f2a1f02" />
     <link rel="stylesheet" type="text/css" href="../../../_static/copybutton.css?v=76b2166b" />
@@ -38,10 +38,10 @@
     <link rel="stylesheet" type="text/css" href="../../../_static/demos.css?v=e2825856" />
   
   <!-- So that users can add custom icons -->
-  <script defer src="../../../_static/scripts/fontawesome.js?digest=75c7c72ae941e8b558d8"></script>
+  <script defer src="../../../_static/scripts/fontawesome.js?digest=635c5482e65e7b04ff08"></script>
   <!-- Pre-loaded scripts that we'll load fully later -->
-  <link rel="preload" as="script" href="../../../_static/scripts/bootstrap.js?digest=75c7c72ae941e8b558d8" />
-<link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=75c7c72ae941e8b558d8" />
+  <link rel="preload" as="script" href="../../../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08" />
+<link rel="preload" as="script" href="../../../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08" />
 
     <script src="../../../_static/documentation_options.js?v=938c9ccc"></script>
     <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
@@ -387,15 +387,12 @@
                 <article class="bd-article">
                   
   <h1>Source code for romtools.workflows.multifidelity</h1><div class="highlight"><pre>
-<span></span><span class="sd">"""Fixed-allocation random adaptive training for ordered multifidelity QoI models.</span>
-
-<span class="sd">This first workflow intentionally keeps fidelity allocation fixed. All model</span>
-<span class="sd">evaluations use the existing blocking/nonblocking execution abstraction.</span>
-<span class="sd">"""</span>
+<span></span><span class="sd">"""Random and sequential cost-aware adaptive multifidelity QoI training."""</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">time</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">typing</span><span class="w"> </span><span class="kn">import</span> <span class="n">Callable</span><span class="p">,</span> <span class="n">Optional</span><span class="p">,</span> <span class="n">Sequence</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -408,6 +405,11 @@
     <span class="n">_parameter_names</span><span class="p">,</span> <span class="n">_positive_integer</span><span class="p">,</span>
 <span class="p">)</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">romtools.workflows._adaptive.validation</span><span class="w"> </span><span class="kn">import</span> <span class="n">_error_value</span><span class="p">,</span> <span class="n">relative_l2_error</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">romtools.workflows.multifidelity_sampling</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">FidelitySample</span><span class="p">,</span> <span class="n">FixedCostEstimator</span><span class="p">,</span> <span class="n">IntegratedVarianceReductionSampling</span><span class="p">,</span>
+    <span class="n">MeanRuntimeCostEstimator</span><span class="p">,</span> <span class="n">MultiFidelitySamplingContext</span><span class="p">,</span>
+    <span class="n">MultiFidelitySamplingStrategy</span><span class="p">,</span> <span class="n">MultiFidelityCostEstimator</span><span class="p">,</span>
+<span class="p">)</span>
 
 
 <div class="viewcode-block" id="FidelityLevel">
@@ -512,7 +514,16 @@
     <span class="n">sample_counts</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span>
     <span class="n">total_cost</span><span class="p">:</span> <span class="nb">float</span>
     <span class="n">converged</span><span class="p">:</span> <span class="nb">bool</span>
-    <span class="n">termination_reason</span><span class="p">:</span> <span class="nb">str</span></div>
+    <span class="n">termination_reason</span><span class="p">:</span> <span class="nb">str</span>
+    <span class="n">model_runtimes</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">()</span>
+    <span class="n">cost_history</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">estimated_cost_history</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">training_times</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">validation_times</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">acquisition_times</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">selected_fidelities</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">acquisition_scores</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">elapsed_time</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">0.0</span></div>
 
 
 
@@ -569,9 +580,10 @@
     <span class="n">absolute_work_dir</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
     <span class="n">tolerance</span><span class="p">:</span> <span class="nb">float</span><span class="p">,</span>
     <span class="n">initial_samples</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">int</span><span class="p">],</span>
-    <span class="n">batch_sizes</span><span class="p">:</span> <span class="n">Sequence</span><span class="p">[</span><span class="nb">int</span><span class="p">],</span>
+    <span class="n">batch_sizes</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Sequence</span><span class="p">[</span><span class="nb">int</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="o">*</span><span class="p">,</span>
-    <span class="n">adaptive_sampling_strategy</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"random"</span><span class="p">,</span>
+    <span class="n">adaptive_sampling_strategy</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">MultiFidelitySamplingStrategy</span> <span class="o">=</span> <span class="s2">"random"</span><span class="p">,</span>
+    <span class="n">cost_estimator</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">MultiFidelityCostEstimator</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">pair_fidelity_samples</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
     <span class="n">validation_strategy</span><span class="p">:</span> <span class="n">Optional</span><span class="p">[</span><span class="n">Callable</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
     <span class="n">error_functor</span><span class="p">:</span> <span class="n">Callable</span> <span class="o">=</span> <span class="n">relative_l2_error</span><span class="p">,</span>
@@ -580,15 +592,17 @@
     <span class="n">max_concurrent_fom_runs</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span>
     <span class="n">random_seed</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">1</span><span class="p">,</span>
 <span class="p">)</span> <span class="o">-&gt;</span> <span class="n">AdaptiveMultiFidelityResult</span><span class="p">:</span>
-<span class="w">    </span><span class="sd">"""Build a multifidelity surrogate after each randomized sampling round.</span>
+<span class="w">    </span><span class="sd">"""Train and validate an ordered multifidelity surrogate.</span>
 
-<span class="sd">    An iteration always schedules the requested counts at *every* fidelity.</span>
-<span class="sd">    Iteration zero uses initial_samples; subsequent rounds use batch_sizes.</span>
-<span class="sd">    With pairing, every higher-fidelity location is sampled at all lower</span>
-<span class="sd">    levels and per-level counts must be nonincreasing. ParameterSpace controls</span>
-<span class="sd">    the underlying random sampling distribution. Costs are fixed user inputs;</span>
-<span class="sd">    incomplete rounds are not automatically retried or restarted.</span>
+<span class="sd">    The default random strategy preserves fixed allocations and nominal costs.</span>
+<span class="sd">    A strategy object selects one independent evaluation after initialization;</span>
+<span class="sd">    it requires pair_fidelity_samples=False and no batch_sizes. The optional</span>
+<span class="sd">    MeanRuntimeCostEstimator measures cumulative evaluation seconds, including</span>
+<span class="sd">    the initial design, which must be completed before costs are known.</span>
+<span class="sd">    The budget is checked against estimated next cost; actual cost may exceed</span>
+<span class="sd">    it. No failed-round recovery or restart is currently implemented.</span>
 <span class="sd">    """</span>
+    <span class="n">workflow_start</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">perf_counter</span><span class="p">()</span>
     <span class="n">levels</span> <span class="o">=</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">fidelities</span><span class="p">)</span>
     <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">levels</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">2</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"at least two fidelity levels are required"</span><span class="p">)</span>
@@ -597,8 +611,17 @@
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"multifidelity sampling requires a nonempty parameter space"</span><span class="p">)</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">pair_fidelity_samples</span><span class="p">,</span> <span class="nb">bool</span><span class="p">):</span>
         <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"pair_fidelity_samples must be a bool"</span><span class="p">)</span>
-    <span class="k">if</span> <span class="n">adaptive_sampling_strategy</span> <span class="o">!=</span> <span class="s2">"random"</span><span class="p">:</span>
-        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"only adaptive_sampling_strategy='random' is supported"</span><span class="p">)</span>
+    <span class="n">random_sampling</span> <span class="o">=</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">adaptive_sampling_strategy</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">random_sampling</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">adaptive_sampling_strategy</span> <span class="o">!=</span> <span class="s2">"random"</span> <span class="ow">or</span> <span class="n">batch_sizes</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"random sampling requires batch_sizes"</span><span class="p">)</span>
+    <span class="k">elif</span> <span class="p">(</span><span class="ow">not</span> <span class="nb">callable</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="n">adaptive_sampling_strategy</span><span class="p">,</span> <span class="s2">"select_sample"</span><span class="p">,</span> <span class="kc">None</span><span class="p">))</span>
+          <span class="ow">or</span> <span class="n">pair_fidelity_samples</span> <span class="ow">or</span> <span class="n">batch_sizes</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">):</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"sequential sampling requires select_sample(), "</span>
+                         <span class="s2">"pair_fidelity_samples=False and no batch_sizes"</span><span class="p">)</span>
+    <span class="n">estimator</span> <span class="o">=</span> <span class="n">FixedCostEstimator</span><span class="p">()</span> <span class="k">if</span> <span class="n">cost_estimator</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">cost_estimator</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">all</span><span class="p">(</span><span class="nb">callable</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="n">estimator</span><span class="p">,</span> <span class="n">m</span><span class="p">,</span> <span class="kc">None</span><span class="p">))</span> <span class="k">for</span> <span class="n">m</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"estimate"</span><span class="p">,</span> <span class="s2">"total"</span><span class="p">)):</span>
+        <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"cost_estimator requires estimate() and total()"</span><span class="p">)</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="nb">callable</span><span class="p">(</span><span class="nb">getattr</span><span class="p">(</span><span class="n">surrogate_builder</span><span class="p">,</span> <span class="s2">"build"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)):</span>
         <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"surrogate_builder must provide build()"</span><span class="p">)</span>
     <span class="k">if</span> <span class="ow">not</span> <span class="nb">callable</span><span class="p">(</span><span class="n">error_functor</span><span class="p">):</span>
@@ -608,7 +631,7 @@
         <span class="n">_positive_integer</span><span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="n">name</span><span class="p">)</span>
     <span class="n">tolerance</span> <span class="o">=</span> <span class="n">_error_value</span><span class="p">(</span><span class="n">tolerance</span><span class="p">,</span> <span class="s2">"tolerance"</span><span class="p">)</span>
     <span class="n">initial</span> <span class="o">=</span> <span class="n">_counts</span><span class="p">(</span><span class="n">initial_samples</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">levels</span><span class="p">),</span> <span class="s2">"initial_samples"</span><span class="p">)</span>
-    <span class="n">batch</span> <span class="o">=</span> <span class="n">_counts</span><span class="p">(</span><span class="n">batch_sizes</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">levels</span><span class="p">),</span> <span class="s2">"batch_sizes"</span><span class="p">)</span>
+    <span class="n">batch</span> <span class="o">=</span> <span class="n">_counts</span><span class="p">(</span><span class="n">batch_sizes</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">levels</span><span class="p">),</span> <span class="s2">"batch_sizes"</span><span class="p">)</span> <span class="k">if</span> <span class="n">random_sampling</span> <span class="k">else</span> <span class="kc">None</span>
     <span class="k">if</span> <span class="n">pair_fidelity_samples</span><span class="p">:</span>
         <span class="k">if</span> <span class="nb">any</span><span class="p">(</span><span class="n">a</span> <span class="o">&lt;</span> <span class="n">b</span> <span class="k">for</span> <span class="n">counts</span> <span class="ow">in</span> <span class="p">(</span><span class="n">initial</span><span class="p">,</span> <span class="n">batch</span><span class="p">)</span>
                <span class="k">for</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">counts</span><span class="p">[:</span><span class="o">-</span><span class="mi">1</span><span class="p">],</span> <span class="n">counts</span><span class="p">[</span><span class="mi">1</span><span class="p">:])):</span>
@@ -629,8 +652,10 @@
         <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"validation_strategy must be callable"</span><span class="p">)</span>
     <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">strategy</span><span class="p">,</span> <span class="n">MultiFidelityKFoldValidation</span><span class="p">)</span> <span class="ow">and</span> <span class="n">initial</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">&lt;</span> <span class="n">strategy</span><span class="o">.</span><span class="n">num_folds</span><span class="p">:</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"initial highest-fidelity count must be &gt;= num_folds"</span><span class="p">)</span>
-    <span class="n">initial_cost</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">level</span><span class="o">.</span><span class="n">cost</span> <span class="o">*</span> <span class="n">n</span> <span class="k">for</span> <span class="n">level</span><span class="p">,</span> <span class="n">n</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">levels</span><span class="p">,</span> <span class="n">initial</span><span class="p">))</span>
-    <span class="k">if</span> <span class="n">max_total_cost</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">initial_cost</span> <span class="o">&gt;</span> <span class="n">max_total_cost</span><span class="p">:</span>
+    <span class="n">nominal_costs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">level</span><span class="o">.</span><span class="n">cost</span> <span class="k">for</span> <span class="n">level</span> <span class="ow">in</span> <span class="n">levels</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+    <span class="n">initial_cost</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">nominal_costs</span> <span class="o">@</span> <span class="n">initial</span><span class="p">)</span>
+    <span class="k">if</span> <span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">estimator</span><span class="p">,</span> <span class="n">FixedCostEstimator</span><span class="p">)</span> <span class="ow">and</span> <span class="n">max_total_cost</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
+            <span class="ow">and</span> <span class="n">initial_cost</span> <span class="o">&gt;</span> <span class="n">max_total_cost</span><span class="p">):</span>
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"initial sample allocation exceeds max_total_cost"</span><span class="p">)</span>
 
     <span class="n">directory</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">fspath</span><span class="p">(</span><span class="n">absolute_work_dir</span><span class="p">)</span>
@@ -646,19 +671,69 @@
     <span class="n">data</span> <span class="o">=</span> <span class="p">[</span><span class="n">FidelityData</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">names</span><span class="p">))),</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)),</span>
                          <span class="n">name</span><span class="o">=</span><span class="n">level</span><span class="o">.</span><span class="n">name</span><span class="p">)</span> <span class="k">for</span> <span class="n">level</span> <span class="ow">in</span> <span class="n">levels</span><span class="p">]</span>
     <span class="n">errors</span><span class="p">,</span> <span class="n">count_history</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[]</span>
+    <span class="n">runtimes</span> <span class="o">=</span> <span class="p">[[]</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="n">levels</span><span class="p">]</span>
+    <span class="n">cost_history</span><span class="p">,</span> <span class="n">estimate_history</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[]</span>
+    <span class="n">training_times</span><span class="p">,</span> <span class="n">validation_times</span><span class="p">,</span> <span class="n">acquisition_times</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[],</span> <span class="p">[]</span>
+    <span class="n">selected_fidelities</span><span class="p">,</span> <span class="n">acquisition_scores</span> <span class="o">=</span> <span class="p">[],</span> <span class="p">[]</span>
+    <span class="c1"># Separate fixed integration design seed without perturbing the legacy RNG.</span>
+    <span class="n">integration_seed</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">SeedSequence</span><span class="p">([</span><span class="n">random_seed</span><span class="p">,</span> <span class="mi">817</span><span class="p">])</span><span class="o">.</span><span class="n">generate_state</span><span class="p">(</span><span class="mi">1</span><span class="p">)[</span><span class="mi">0</span><span class="p">])</span>
     <span class="n">total_cost</span> <span class="o">=</span> <span class="mf">0.0</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">estimates</span><span class="p">():</span>
+        <span class="n">values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">estimator</span><span class="o">.</span><span class="n">estimate</span><span class="p">(</span><span class="n">nominal_costs</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="nb">tuple</span><span class="p">,</span> <span class="n">runtimes</span><span class="p">))),</span>
+                            <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">values</span><span class="o">.</span><span class="n">shape</span> <span class="o">!=</span> <span class="n">nominal_costs</span><span class="o">.</span><span class="n">shape</span> <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">values</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">values</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"cost estimator must return positive finite costs per level"</span><span class="p">)</span>
+        <span class="k">return</span> <span class="n">values</span>
+
     <span class="n">surrogate</span> <span class="o">=</span> <span class="kc">None</span>
     <span class="n">reason</span> <span class="o">=</span> <span class="s2">"max_iterations"</span>
     <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="s2">"multifidelity_status.log"</span><span class="p">),</span> <span class="s2">"w"</span><span class="p">,</span> <span class="n">encoding</span><span class="o">=</span><span class="s2">"utf8"</span><span class="p">)</span> <span class="k">as</span> <span class="n">log</span><span class="p">:</span>
         <span class="k">for</span> <span class="n">iteration</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">max_iterations</span><span class="p">):</span>
-            <span class="n">allocations</span> <span class="o">=</span> <span class="n">initial</span> <span class="k">if</span> <span class="n">iteration</span> <span class="o">==</span> <span class="mi">0</span> <span class="k">else</span> <span class="n">batch</span>
-            <span class="n">round_cost</span> <span class="o">=</span> <span class="nb">sum</span><span class="p">(</span><span class="n">level</span><span class="o">.</span><span class="n">cost</span> <span class="o">*</span> <span class="n">n</span> <span class="k">for</span> <span class="n">level</span><span class="p">,</span> <span class="n">n</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">levels</span><span class="p">,</span> <span class="n">allocations</span><span class="p">))</span>
-            <span class="k">if</span> <span class="n">max_total_cost</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">total_cost</span> <span class="o">+</span> <span class="n">round_cost</span> <span class="o">&gt;</span> <span class="n">max_total_cost</span> <span class="o">+</span> <span class="mf">1e-12</span><span class="p">:</span>
-                <span class="n">reason</span> <span class="o">=</span> <span class="s2">"max_total_cost"</span>
-                <span class="k">break</span>
-            <span class="n">batches</span> <span class="o">=</span> <span class="n">_random_batches</span><span class="p">(</span><span class="n">parameter_space</span><span class="p">,</span> <span class="n">names</span><span class="p">,</span> <span class="n">allocations</span><span class="p">,</span>
-                                      <span class="n">pair_fidelity_samples</span><span class="p">,</span> <span class="n">sampling_rng</span><span class="p">)</span>
+            <span class="n">acquire_start</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">perf_counter</span><span class="p">()</span>
+            <span class="n">remaining</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="s2">"inf"</span><span class="p">)</span> <span class="k">if</span> <span class="n">max_total_cost</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="n">max_total_cost</span> <span class="o">-</span> <span class="n">total_cost</span>
+            <span class="n">costs</span> <span class="o">=</span> <span class="n">estimates</span><span class="p">()</span> <span class="k">if</span> <span class="n">iteration</span> <span class="k">else</span> <span class="n">nominal_costs</span>
+            <span class="n">selected</span><span class="p">,</span> <span class="n">score</span> <span class="o">=</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="nb">float</span><span class="p">(</span><span class="s2">"nan"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">iteration</span> <span class="o">==</span> <span class="mi">0</span> <span class="ow">or</span> <span class="n">random_sampling</span><span class="p">:</span>
+                <span class="n">allocations</span> <span class="o">=</span> <span class="n">initial</span> <span class="k">if</span> <span class="n">iteration</span> <span class="o">==</span> <span class="mi">0</span> <span class="k">else</span> <span class="n">batch</span>
+                <span class="k">if</span> <span class="n">iteration</span> <span class="ow">and</span> <span class="nb">float</span><span class="p">(</span><span class="n">costs</span> <span class="o">@</span> <span class="n">allocations</span><span class="p">)</span> <span class="o">&gt;</span> <span class="n">remaining</span> <span class="o">+</span> <span class="mf">1e-12</span><span class="p">:</span>
+                    <span class="n">reason</span> <span class="o">=</span> <span class="s2">"max_total_cost"</span>
+                    <span class="k">break</span>
+                <span class="n">batches</span> <span class="o">=</span> <span class="n">_random_batches</span><span class="p">(</span><span class="n">parameter_space</span><span class="p">,</span> <span class="n">names</span><span class="p">,</span> <span class="n">allocations</span><span class="p">,</span>
+                                          <span class="n">pair_fidelity_samples</span><span class="p">,</span> <span class="n">sampling_rng</span><span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">min</span><span class="p">(</span><span class="n">costs</span><span class="p">)</span> <span class="o">&gt;</span> <span class="n">remaining</span><span class="p">:</span>
+                    <span class="n">reason</span> <span class="o">=</span> <span class="s2">"max_total_cost"</span>
+                    <span class="k">break</span>
+                <span class="n">context</span> <span class="o">=</span> <span class="n">MultiFidelitySamplingContext</span><span class="p">(</span>
+                    <span class="n">surrogate</span><span class="p">,</span> <span class="n">_copy_data</span><span class="p">(</span><span class="n">data</span><span class="p">),</span> <span class="n">parameter_space</span><span class="p">,</span> <span class="n">costs</span><span class="o">.</span><span class="n">copy</span><span class="p">(),</span>
+                    <span class="n">remaining</span><span class="p">,</span> <span class="n">sampling_rng</span><span class="p">,</span> <span class="n">integration_seed</span><span class="p">)</span>
+                <span class="n">choice</span> <span class="o">=</span> <span class="n">adaptive_sampling_strategy</span><span class="o">.</span><span class="n">select_sample</span><span class="p">(</span><span class="n">context</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">choice</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="n">reason</span> <span class="o">=</span> <span class="s2">"no_candidates"</span>
+                    <span class="k">break</span>
+                <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">choice</span><span class="p">,</span> <span class="n">FidelitySample</span><span class="p">):</span>
+                    <span class="k">raise</span> <span class="ne">TypeError</span><span class="p">(</span><span class="s2">"strategy must return a FidelitySample or None"</span><span class="p">)</span>
+                <span class="n">selected</span><span class="p">,</span> <span class="n">score</span> <span class="o">=</span> <span class="n">choice</span><span class="o">.</span><span class="n">fidelity</span><span class="p">,</span> <span class="n">choice</span><span class="o">.</span><span class="n">score</span>
+                <span class="k">if</span> <span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">selected</span><span class="p">,</span> <span class="nb">bool</span><span class="p">)</span> <span class="ow">or</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">selected</span><span class="p">,</span> <span class="p">(</span><span class="nb">int</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">integer</span><span class="p">))</span>
+                        <span class="ow">or</span> <span class="ow">not</span> <span class="mi">0</span> <span class="o">&lt;=</span> <span class="n">selected</span> <span class="o">&lt;</span> <span class="nb">len</span><span class="p">(</span><span class="n">levels</span><span class="p">)):</span>
+                    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"invalid selected fidelity"</span><span class="p">)</span>
+                <span class="n">point</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">choice</span><span class="o">.</span><span class="n">parameters</span><span class="p">)</span>
+                <span class="k">if</span> <span class="p">(</span><span class="n">point</span><span class="o">.</span><span class="n">shape</span> <span class="o">!=</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">names</span><span class="p">),)</span> <span class="ow">or</span> <span class="n">point</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">kind</span> <span class="ow">not</span> <span class="ow">in</span> <span class="s2">"biuf"</span>
+                        <span class="ow">or</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">point</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()):</span>
+                    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"invalid selected parameter point"</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">costs</span><span class="p">[</span><span class="n">selected</span><span class="p">]</span> <span class="o">&gt;</span> <span class="n">remaining</span><span class="p">:</span>
+                    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"strategy selected an unaffordable evaluation"</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">data</span><span class="p">[</span><span class="n">selected</span><span class="p">]</span><span class="o">.</span><span class="n">parameters</span> <span class="o">==</span> <span class="n">point</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)):</span>
+                    <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"strategy selected an existing fidelity sample"</span><span class="p">)</span>
+                <span class="n">batches</span> <span class="o">=</span> <span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="mi">0</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">names</span><span class="p">)))</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="n">levels</span><span class="p">]</span>
+                <span class="n">batches</span><span class="p">[</span><span class="n">selected</span><span class="p">]</span> <span class="o">=</span> <span class="n">point</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:]</span>
+            <span class="n">acquisition_times</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">time</span><span class="o">.</span><span class="n">perf_counter</span><span class="p">()</span> <span class="o">-</span> <span class="n">acquire_start</span><span class="p">)</span>
+            <span class="n">selected_fidelities</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">selected</span><span class="p">)</span>
+            <span class="n">acquisition_scores</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">score</span><span class="p">)</span>
             <span class="k">for</span> <span class="n">fidelity</span><span class="p">,</span> <span class="p">(</span><span class="n">level</span><span class="p">,</span> <span class="n">points</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="n">levels</span><span class="p">,</span> <span class="n">batches</span><span class="p">)):</span>
+                <span class="k">if</span> <span class="ow">not</span> <span class="nb">len</span><span class="p">(</span><span class="n">points</span><span class="p">):</span>
+                    <span class="k">continue</span>
                 <span class="n">old</span> <span class="o">=</span> <span class="n">data</span><span class="p">[</span><span class="n">fidelity</span><span class="p">]</span>
                 <span class="n">start</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">old</span><span class="o">.</span><span class="n">parameters</span><span class="p">)</span>
                 <span class="n">indices</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="nb">range</span><span class="p">(</span><span class="n">start</span><span class="p">,</span> <span class="n">start</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">points</span><span class="p">)))</span>
@@ -667,11 +742,14 @@
                     <span class="k">for</span> <span class="n">i</span> <span class="ow">in</span> <span class="n">indices</span>
                 <span class="p">]</span>
                 <span class="n">seeds</span> <span class="o">=</span> <span class="p">[</span><span class="nb">int</span><span class="p">(</span><span class="n">model_rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="o">**</span><span class="mi">32</span><span class="p">))</span> <span class="k">for</span> <span class="n">_</span> <span class="ow">in</span> <span class="n">indices</span><span class="p">]</span>
-                <span class="n">qois</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_evaluate_batch</span><span class="p">(</span>
+                <span class="n">qois</span><span class="p">,</span> <span class="n">times</span> <span class="o">=</span> <span class="n">_evaluate_batch</span><span class="p">(</span>
                     <span class="n">level</span><span class="o">.</span><span class="n">model</span><span class="p">,</span> <span class="n">names</span><span class="p">,</span> <span class="n">points</span><span class="p">,</span> <span class="n">run_dirs</span><span class="p">,</span> <span class="n">indices</span><span class="p">,</span> <span class="n">seeds</span><span class="p">,</span>
                     <span class="n">max_concurrent_fom_runs</span><span class="p">,</span>
                     <span class="kc">None</span> <span class="k">if</span> <span class="n">start</span> <span class="o">==</span> <span class="mi">0</span> <span class="k">else</span> <span class="n">old</span><span class="o">.</span><span class="n">qois</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span>
                 <span class="p">)</span>
+                <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">times</span><span class="p">)</span><span class="o">.</span><span class="n">all</span><span class="p">()</span> <span class="ow">or</span> <span class="n">np</span><span class="o">.</span><span class="n">any</span><span class="p">(</span><span class="n">times</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">):</span>
+                    <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span><span class="s2">"evaluation runtimes must be positive and finite"</span><span class="p">)</span>
+                <span class="n">runtimes</span><span class="p">[</span><span class="n">fidelity</span><span class="p">]</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">times</span><span class="o">.</span><span class="n">tolist</span><span class="p">())</span>
                 <span class="k">if</span> <span class="n">start</span> <span class="ow">and</span> <span class="n">qois</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">!=</span> <span class="n">old</span><span class="o">.</span><span class="n">qois</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]:</span>
                     <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"fidelity QoI dimension changed across rounds"</span><span class="p">)</span>
                 <span class="n">data</span><span class="p">[</span><span class="n">fidelity</span><span class="p">]</span> <span class="o">=</span> <span class="n">FidelityData</span><span class="p">(</span>
@@ -679,13 +757,19 @@
                     <span class="n">np</span><span class="o">.</span><span class="n">concatenate</span><span class="p">((</span><span class="n">old</span><span class="o">.</span><span class="n">qois</span><span class="p">,</span> <span class="n">qois</span><span class="p">))</span> <span class="k">if</span> <span class="n">start</span> <span class="k">else</span> <span class="n">qois</span><span class="p">,</span>
                     <span class="n">old</span><span class="o">.</span><span class="n">training_dirs</span> <span class="o">+</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">run_dirs</span><span class="p">),</span> <span class="n">level</span><span class="o">.</span><span class="n">name</span><span class="p">,</span>
                 <span class="p">)</span>
-            <span class="n">total_cost</span> <span class="o">+=</span> <span class="n">round_cost</span>
+            <span class="n">total_cost</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">estimator</span><span class="o">.</span><span class="n">total</span><span class="p">(</span><span class="n">nominal_costs</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">(</span><span class="nb">map</span><span class="p">(</span><span class="nb">tuple</span><span class="p">,</span> <span class="n">runtimes</span><span class="p">))))</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">total_cost</span><span class="p">)</span> <span class="ow">or</span> <span class="n">total_cost</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="s2">"cost estimator returned invalid total"</span><span class="p">)</span>
+            <span class="n">cost_history</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">total_cost</span><span class="p">)</span>
+            <span class="n">estimate_history</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">estimates</span><span class="p">())</span>
             <span class="n">round_dir</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="sa">f</span><span class="s2">"iteration_</span><span class="si">{</span><span class="n">iteration</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
             <span class="n">offline</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">round_dir</span><span class="p">,</span> <span class="s2">"offline_data"</span><span class="p">)</span>
             <span class="n">os</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="n">offline</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
             <span class="n">training</span> <span class="o">=</span> <span class="n">_copy_data</span><span class="p">(</span><span class="n">data</span><span class="p">)</span>
+            <span class="n">build_start</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">perf_counter</span><span class="p">()</span>
             <span class="k">with</span> <span class="n">_process_state</span><span class="p">(</span><span class="nb">int</span><span class="p">(</span><span class="n">build_rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="o">**</span><span class="mi">32</span><span class="p">))):</span>
                 <span class="n">surrogate</span> <span class="o">=</span> <span class="n">surrogate_builder</span><span class="o">.</span><span class="n">build</span><span class="p">(</span><span class="n">offline</span><span class="p">,</span> <span class="n">training</span><span class="p">)</span>
+            <span class="n">training_times</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">time</span><span class="o">.</span><span class="n">perf_counter</span><span class="p">()</span> <span class="o">-</span> <span class="n">build_start</span><span class="p">)</span>
             <span class="n">validation_dir</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">round_dir</span><span class="p">,</span> <span class="s2">"validation"</span><span class="p">)</span>
             <span class="n">os</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="n">validation_dir</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span>
             <span class="n">seed</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">validation_rng</span><span class="o">.</span><span class="n">integers</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="o">**</span><span class="mi">32</span><span class="p">))</span>
@@ -693,23 +777,39 @@
                 <span class="n">surrogate</span><span class="p">,</span> <span class="n">surrogate_builder</span><span class="p">,</span> <span class="n">training</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">names</span><span class="p">),</span> <span class="n">iteration</span><span class="p">,</span>
                 <span class="n">validation_dir</span><span class="p">,</span> <span class="n">seed</span><span class="p">,</span> <span class="n">error_functor</span><span class="p">,</span>
             <span class="p">)</span>
+            <span class="n">validation_start</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">perf_counter</span><span class="p">()</span>
             <span class="k">with</span> <span class="n">_process_state</span><span class="p">(</span><span class="n">seed</span><span class="p">):</span>
                 <span class="n">error</span> <span class="o">=</span> <span class="n">_error_value</span><span class="p">(</span><span class="n">strategy</span><span class="p">(</span><span class="n">context</span><span class="p">),</span> <span class="s2">"validation result"</span><span class="p">)</span>
+            <span class="n">validation_times</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">time</span><span class="o">.</span><span class="n">perf_counter</span><span class="p">()</span> <span class="o">-</span> <span class="n">validation_start</span><span class="p">)</span>
             <span class="n">errors</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
             <span class="n">count_history</span><span class="o">.</span><span class="n">append</span><span class="p">([</span><span class="nb">len</span><span class="p">(</span><span class="n">level_data</span><span class="o">.</span><span class="n">parameters</span><span class="p">)</span> <span class="k">for</span> <span class="n">level_data</span> <span class="ow">in</span> <span class="n">data</span><span class="p">])</span>
             <span class="n">log</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Iteration </span><span class="si">{</span><span class="n">iteration</span><span class="si">}</span><span class="s2">: counts=</span><span class="si">{</span><span class="n">count_history</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span><span class="si">}</span><span class="s2">, "</span>
-                      <span class="sa">f</span><span class="s2">"cost=</span><span class="si">{</span><span class="n">total_cost</span><span class="si">:</span><span class="s2">.12g</span><span class="si">}</span><span class="s2">, validation_error=</span><span class="si">{</span><span class="n">error</span><span class="si">:</span><span class="s2">.12g</span><span class="si">}</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
+                      <span class="sa">f</span><span class="s2">"cost=</span><span class="si">{</span><span class="n">total_cost</span><span class="si">:</span><span class="s2">.12g</span><span class="si">}</span><span class="s2">, validation_error=</span><span class="si">{</span><span class="n">error</span><span class="si">:</span><span class="s2">.12g</span><span class="si">}</span><span class="s2">, "</span>
+                      <span class="sa">f</span><span class="s2">"selected_fidelity=</span><span class="si">{</span><span class="n">selected</span><span class="si">}</span><span class="s2">, acquisition_score=</span><span class="si">{</span><span class="n">score</span><span class="si">:</span><span class="s2">.12g</span><span class="si">}</span><span class="se">\n</span><span class="s2">"</span><span class="p">)</span>
             <span class="n">log</span><span class="o">.</span><span class="n">flush</span><span class="p">()</span>
             <span class="k">if</span> <span class="n">error</span> <span class="o">&lt;=</span> <span class="n">tolerance</span><span class="p">:</span>
                 <span class="n">reason</span> <span class="o">=</span> <span class="s2">"tolerance"</span>
                 <span class="k">break</span>
+            <span class="k">if</span> <span class="n">max_total_cost</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">total_cost</span> <span class="o">&gt;=</span> <span class="n">max_total_cost</span><span class="p">:</span>
+                <span class="n">reason</span> <span class="o">=</span> <span class="s2">"max_total_cost"</span>
+                <span class="k">break</span>
 
+    <span class="n">elapsed_time</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">perf_counter</span><span class="p">()</span> <span class="o">-</span> <span class="n">workflow_start</span>
     <span class="n">np</span><span class="o">.</span><span class="n">savez</span><span class="p">(</span>
         <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">directory</span><span class="p">,</span> <span class="s2">"multifidelity_stats.npz"</span><span class="p">),</span>
         <span class="n">sample_counts</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">count_history</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">int</span><span class="p">),</span>
         <span class="n">validation_errors</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">errors</span><span class="p">),</span>
         <span class="n">total_cost</span><span class="o">=</span><span class="n">total_cost</span><span class="p">,</span>
         <span class="n">termination_reason</span><span class="o">=</span><span class="n">reason</span><span class="p">,</span>
+        <span class="n">cost_history</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">cost_history</span><span class="p">),</span>
+        <span class="n">estimated_cost_history</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">estimate_history</span><span class="p">),</span>
+        <span class="n">training_times</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">training_times</span><span class="p">),</span>
+        <span class="n">validation_times</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">validation_times</span><span class="p">),</span>
+        <span class="n">acquisition_times</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">acquisition_times</span><span class="p">),</span>
+        <span class="n">selected_fidelities</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">selected_fidelities</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">int</span><span class="p">),</span>
+        <span class="n">acquisition_scores</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">acquisition_scores</span><span class="p">),</span>
+        <span class="n">elapsed_time</span><span class="o">=</span><span class="n">elapsed_time</span><span class="p">,</span>
+        <span class="o">**</span><span class="p">{</span><span class="sa">f</span><span class="s2">"model_runtimes_</span><span class="si">{</span><span class="n">l</span><span class="si">}</span><span class="s2">"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">t</span><span class="p">)</span> <span class="k">for</span> <span class="n">l</span><span class="p">,</span> <span class="n">t</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">runtimes</span><span class="p">)},</span>
         <span class="o">**</span><span class="p">{</span><span class="sa">f</span><span class="s2">"parameters_</span><span class="si">{</span><span class="n">l</span><span class="si">}</span><span class="s2">"</span><span class="p">:</span> <span class="n">entry</span><span class="o">.</span><span class="n">parameters</span> <span class="k">for</span> <span class="n">l</span><span class="p">,</span> <span class="n">entry</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">data</span><span class="p">)},</span>
         <span class="o">**</span><span class="p">{</span><span class="sa">f</span><span class="s2">"qois_</span><span class="si">{</span><span class="n">l</span><span class="si">}</span><span class="s2">"</span><span class="p">:</span> <span class="n">entry</span><span class="o">.</span><span class="n">qois</span> <span class="k">for</span> <span class="n">l</span><span class="p">,</span> <span class="n">entry</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">data</span><span class="p">)},</span>
     <span class="p">)</span>
@@ -717,6 +817,11 @@
         <span class="n">surrogate</span><span class="p">,</span> <span class="n">_copy_data</span><span class="p">(</span><span class="n">data</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">errors</span><span class="p">),</span>
         <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">count_history</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">int</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">((</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="nb">len</span><span class="p">(</span><span class="n">levels</span><span class="p">))),</span>
         <span class="n">total_cost</span><span class="p">,</span> <span class="n">reason</span> <span class="o">==</span> <span class="s2">"tolerance"</span><span class="p">,</span> <span class="n">reason</span><span class="p">,</span>
+        <span class="nb">tuple</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">t</span><span class="p">)</span> <span class="k">for</span> <span class="n">t</span> <span class="ow">in</span> <span class="n">runtimes</span><span class="p">),</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">cost_history</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">estimate_history</span><span class="p">),</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">training_times</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">validation_times</span><span class="p">),</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">acquisition_times</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">selected_fidelities</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">int</span><span class="p">),</span>
+        <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">acquisition_scores</span><span class="p">),</span> <span class="n">elapsed_time</span><span class="p">,</span>
     <span class="p">)</span></div>
 
 </pre></div>
@@ -742,8 +847,8 @@
   </div>
   
   <!-- Scripts loaded after <body> so the DOM is not blocked -->
-  <script defer src="../../../_static/scripts/bootstrap.js?digest=75c7c72ae941e8b558d8"></script>
-<script defer src="../../../_static/scripts/pydata-sphinx-theme.js?digest=75c7c72ae941e8b558d8"></script>
+  <script defer src="../../../_static/scripts/bootstrap.js?digest=635c5482e65e7b04ff08"></script>
+<script defer src="../../../_static/scripts/pydata-sphinx-theme.js?digest=635c5482e65e7b04ff08"></script>
 
   <footer class="bd-footer">
 <div class="bd-footer__inner bd-page-width">
@@ -776,7 +881,7 @@
         <div class="footer-item">
 <p class="theme-version">
   <!-- # L10n: Setting the PST URL as an argument as this does not need to be localized -->
-  Built with the <a href="https://pydata-sphinx-theme.readthedocs.io/en/stable/index.html">PyData Sphinx Theme</a> 0.24.0.
+  Built with the <a href="https://pydata-sphinx-theme.readthedocs.io/en/stable/index.html">PyData Sphinx Theme</a> 0.25.0.
 </p></div>
       
     </div>

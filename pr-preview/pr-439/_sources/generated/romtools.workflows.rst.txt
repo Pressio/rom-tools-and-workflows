@@ -19,6 +19,7 @@ romtools.workflows
    model_execution
    models
    multifidelity
+   multifidelity_sampling
    parameter_spaces
    parameters
    residual_evaluator
