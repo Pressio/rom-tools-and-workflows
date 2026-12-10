@@ -118,3 +118,30 @@ def test_cost_estimators():
     np.testing.assert_allclose(MeanRuntimeCostEstimator().estimate(nominal, times), [2., 7.])
     assert MeanRuntimeCostEstimator().total(nominal, times) == 25.
     assert FixedCostEstimator().total(nominal, times) == 34.
+
+
+def test_strongly_correlated_fidelities_favor_cheap_model():
+    data = tuple(FidelityData(np.array([[0.], [1.]]), np.array([0., 1.]))
+                 for _ in range(2))
+    config = make_config(2)
+    config.levels[1].rho = 1.
+    config.levels[1].kernel.signal_variance = 1e-5
+    gp = AutoregressiveGPQoiModel(data, config)
+    space = UniformParameterSpace(["x"], [0.], [1.], MonteCarloSampler)
+    strategy = IntegratedVarianceReductionSampling(32, 32, 8)
+    choice = strategy.select_sample(MultiFidelitySamplingContext(
+        gp, data, space, np.array([1., 100.]), 100., np.random.default_rng(1), 12))
+    assert choice.fidelity == 0
+    choice = strategy.select_sample(MultiFidelitySamplingContext(
+        gp, data, space, np.array([100., 1.]), 100., np.random.default_rng(1), 12))
+    assert choice.fidelity == 1
+
+
+def test_nominal_cost_filters_expensive_choices(tmp_path):
+    options = make_options(tmp_path, budget=38., max_iterations=10)
+    options.update(adaptive_sampling_strategy=IntegratedVarianceReductionSampling(16, 16),
+                   validation_strategy=lambda context: 1.)
+    result = run_adaptive_multifidelity(**options)
+    assert result.total_cost == 38.
+    np.testing.assert_array_equal(result.selected_fidelities, [-1, 0, 0])
+    assert result.termination_reason == "max_total_cost"

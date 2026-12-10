@@ -27,7 +27,7 @@ from romtools.workflows.multifidelity import (
     IntegratedVarianceReductionSampling, MeanRuntimeCostEstimator,
 )
 from romtools.workflows.parameter_spaces import UniformParameterSpace
-from romtools.workflows.sampling_methods import MonteCarloSampler
+from romtools.workflows.sampling_methods import MonteCarloSampler, LatinHypercubeSampler
 
 
 class IntegralCdrModel(SteadyCdrQoiModel):
@@ -57,7 +57,7 @@ def run_benchmark(output_dir, smoke=False, adaptive=False, budget=None):
     names = ["bmag", "theta", "nu", "sigma"]
     parameter_space = UniformParameterSpace(
         names, [0.2, 0.3, 0.002, 0.4],
-        [0.8, 1.2, 0.010, 1.5], MonteCarloSampler,
+        [0.8, 1.2, 0.010, 1.5], LatinHypercubeSampler if adaptive else MonteCarloSampler,
     )
     low = IntegralCdrModel(9 if smoke else 15, 9 if smoke else 15)
     high = IntegralCdrModel(21 if smoke else (79 if adaptive else 39),
@@ -95,7 +95,7 @@ def run_benchmark(output_dir, smoke=False, adaptive=False, budget=None):
     )
     # This test set is independent of training and the K-fold partitions.
     test_samples = parameter_space.generate_samples(
-        5 if smoke else 20, seed=93145,
+        5 if smoke else (200 if adaptive else 20), seed=93145,
     )
     truth = reference_qois(high, names, test_samples, output_dir / "reference")
     low_prediction = reference_qois(
@@ -130,6 +130,7 @@ def run_benchmark(output_dir, smoke=False, adaptive=False, budget=None):
         kfold_errors=result.validation_errors,
         sample_counts=result.sample_counts,
         total_cost=result.total_cost,
+        **({} if adaptive else {"nominal_cost": result.total_cost}),
         cost_history=result.cost_history,
         estimated_cost_history=result.estimated_cost_history,
         selected_fidelities=result.selected_fidelities,

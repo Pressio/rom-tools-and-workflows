@@ -1,4 +1,5 @@
 """Pluggable sequential multifidelity acquisition and evaluation costs."""
+from __future__ import annotations
 from dataclasses import dataclass
 from numbers import Integral
 from typing import Protocol

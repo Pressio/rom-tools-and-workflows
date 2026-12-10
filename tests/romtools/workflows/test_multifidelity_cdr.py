@@ -21,6 +21,7 @@ from romtools.rom.multifidelity import (
 from romtools.rom.qoi_surrogates import GaussianProcessKernel
 from romtools.workflows.multifidelity import (
     FidelityLevel, MultiFidelityKFoldValidation, run_adaptive_multifidelity,
+    IntegratedVarianceReductionSampling, MeanRuntimeCostEstimator,
 )
 from romtools.workflows.parameter_spaces import UniformParameterSpace
 from romtools.workflows.sampling_methods import MonteCarloSampler
@@ -115,3 +116,32 @@ def test_adaptive_multifidelity_on_steady_cdr(tmp_path):
     assert np.isfinite(std) and std >= 0
     assert np.isfinite(abs(float(prediction[0] - truth[0])))
     assert (tmp_path / "cdr_multifidelity" / "multifidelity_stats.npz").is_file()
+
+
+def test_three_level_cost_aware_cdr(tmp_path):
+    names = ["bmag", "theta", "nu", "sigma"]
+    space = UniformParameterSpace(names, [0.2, 0.3, 0.002, 0.4],
+                                  [0.8, 1.2, 0.010, 1.5], MonteCarloSampler)
+    models = [IntegralSteadyCdrQoiModel(nx=n, ny=n) for n in (9, 15, 21)]
+    builder = AutoregressiveGPBuilder(
+        AutoregressiveGPConfig(
+            levels=[GPLevelConfig(GaussianProcessKernel(length_scale=.5),
+                                  noise_variance=1e-8) for _ in models],
+            tune_hyperparameters=False), parameter_names=names)
+    result = run_adaptive_multifidelity(
+        fidelities=[FidelityLevel(model, str(n)) for model, n in zip(models, (9, 15, 21))],
+        surrogate_builder=builder,
+        parameter_space=space,
+        absolute_work_dir=str(tmp_path / "cost_aware"),
+        tolerance=0., initial_samples=[6, 4, 3],
+        adaptive_sampling_strategy=IntegratedVarianceReductionSampling(32, 32, 8),
+        cost_estimator=MeanRuntimeCostEstimator(),
+        pair_fidelity_samples=False,
+        validation_strategy=MultiFidelityKFoldValidation(2),
+        max_iterations=3, random_seed=2026)
+    np.testing.assert_array_equal(np.diff(result.sample_counts.sum(axis=1)), [1, 1])
+    assert np.all(np.isfinite(result.acquisition_scores[1:]))
+    assert np.all(result.acquisition_scores[1:] >= 0)
+    np.testing.assert_allclose(result.total_cost, sum(t.sum() for t in result.model_runtimes))
+    assert np.all(result.estimated_cost_history > 0)
+    assert np.all(np.isfinite(result.rom_model.predict(space.generate_samples(5, seed=11))))

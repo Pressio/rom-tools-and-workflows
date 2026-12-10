@@ -273,7 +273,7 @@ def run_adaptive_multifidelity(
     training_times, validation_times, acquisition_times = [], [], []
     selected_fidelities, acquisition_scores = [], []
     # Separate fixed integration design seed without perturbing the legacy RNG.
-    integration_seed = int(np.random.SeedSequence([random_seed, 817]).generate_state(1)[0])
+    integration_seed = int(np.random.SeedSequence(random_seed, spawn_key=(817,)).generate_state(1)[0])
     total_cost = 0.0
 
     def estimates():
@@ -387,7 +387,7 @@ def run_adaptive_multifidelity(
             if error <= tolerance:
                 reason = "tolerance"
                 break
-            if max_total_cost is not None and total_cost >= max_total_cost:
+            if max_total_cost is not None and total_cost > max_total_cost:
                 reason = "max_total_cost"
                 break
 
